@@ -21,7 +21,7 @@ type Proxy struct {
 func NewProxy(cfg *config.ConfigStore) *Proxy {
 	return &Proxy{
 		ConfigStore: cfg,
-		listeners: make(map[string][]net.Listener),
+		listeners:   make(map[string][]net.Listener),
 	}
 }
 
@@ -37,7 +37,7 @@ func (p *Proxy) ReloadConfig() error {
 	return nil
 }
 
-// updateListeners 
+// updateListeners
 func (p *Proxy) updateListeners() {
 	fmt.Println("update", p.cfg)
 }

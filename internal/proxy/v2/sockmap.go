@@ -1,29 +1,29 @@
 package v2
 
 import (
-  "github.com/cilium/ebpf"
+	"github.com/cilium/ebpf"
 )
 
 type SockMap struct {
-  Path string
-  bpfMap *ebpf.Map
+	Path   string
+	bpfMap *ebpf.Map
 }
 
 func NewSockMap(pinnedPath string) *SockMap {
-  return &SockMap{Path: pinnedPath}
+	return &SockMap{Path: pinnedPath}
 }
 
 func (s *SockMap) Load() error {
-  bpfMap, err := LoadPinnedMap(s.Path)
-  if err != nil {
-    return err
-  }
-  s.bpfMap = bpfMap
-  return nil
+	bpfMap, err := LoadPinnedMap(s.Path)
+	if err != nil {
+		return err
+	}
+	s.bpfMap = bpfMap
+	return nil
 }
 
 func (s *SockMap) Close() error {
-  return s.bpfMap.Close()
+	return s.bpfMap.Close()
 }
 
 func (s *SockMap) EnsureUpdate(sockFd int) error {
@@ -31,9 +31,9 @@ func (s *SockMap) EnsureUpdate(sockFd int) error {
 }
 
 func (s *SockMap) Lookup(key int, sockFd *uint64) error {
-  return s.bpfMap.Lookup(uint32(key), sockFd)
+	return s.bpfMap.Lookup(uint32(key), sockFd)
 }
 
 func (s *SockMap) Delete(port int) error {
-  return s.bpfMap.Delete(uint32(port))
+	return s.bpfMap.Delete(uint32(port))
 }

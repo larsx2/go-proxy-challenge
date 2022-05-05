@@ -5,9 +5,9 @@ import (
 )
 
 type TargetPooler interface {
-  Get() string
-  Update(targets ...string) Targets
-  Len() int
+	Get() string
+	Update(targets ...string) Targets
+	Len() int
 }
 
 type Targets []string
@@ -41,5 +41,5 @@ func (p *Pool) Update(targets ...string) Targets {
 func (p *Pool) Len() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-  return len(p.Targets)
+	return len(p.Targets)
 }

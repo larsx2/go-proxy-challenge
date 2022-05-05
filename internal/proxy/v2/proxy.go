@@ -6,7 +6,7 @@ import (
 	"log"
 	"net"
 
-  "github.com/fly-hiring/platform-challenge/internal/target"
+	"github.com/fly-hiring/platform-challenge/internal/target"
 	"github.com/fly-hiring/platform-challenge/pkg/config"
 )
 
@@ -17,22 +17,22 @@ type Proxy struct {
 	ln            net.Listener
 	cfg           config.Config
 	appPortMap    map[int]string
-  appTargetPool map[string]target.TargetPooler
-  sockMap       *SockMap
-  portMap       *PortMap
+	appTargetPool map[string]target.TargetPooler
+	sockMap       *SockMap
+	portMap       *PortMap
 }
 
 // NewProxy returns a new Proxy
 func NewProxy(cfgStore *config.ConfigStore, port int) *Proxy {
 	return &Proxy{
-		Port: port,
+		Port:        port,
 		ConfigStore: cfgStore,
 
-    appPortMap: make(map[int]string),
-    appTargetPool: make(map[string]target.TargetPooler),
+		appPortMap:    make(map[int]string),
+		appTargetPool: make(map[string]target.TargetPooler),
 
-    sockMap: NewSockMap(SOCKET_MAP_PATH),
-    portMap: NewPortMap(PORT_MAP_PATH),
+		sockMap: NewSockMap(SOCKET_MAP_PATH),
+		portMap: NewPortMap(PORT_MAP_PATH),
 	}
 }
 
@@ -45,33 +45,33 @@ func (p *Proxy) ReloadConfig() error {
 		return err
 	}
 
-  // get the old port set for cleaning up
-  oldPorts := GetConfigPorts(p.cfg)
+	// get the old port set for cleaning up
+	oldPorts := GetConfigPorts(p.cfg)
 	p.cfg = cfg
 
-  newPorts := make([]int, 0)
+	newPorts := make([]int, 0)
 	for _, app := range p.cfg.Apps {
-    p.appTargetPool[app.Name] = target.NewPool(app.Targets...)
+		p.appTargetPool[app.Name] = target.NewPool(app.Targets...)
 
-    for _, port := range app.Ports {
-      p.appPortMap[port] = app.Name
+		for _, port := range app.Ports {
+			p.appPortMap[port] = app.Name
 
-      if err := p.portMap.EnsureUpdate(port); err != nil {
-        log.Printf("[BPF] failed to add port %d to port map\n", port)
-      } else {
-        log.Printf("[BPF] added listening port %d (%s)\n", port, app.Name)
-      }
+			if err := p.portMap.EnsureUpdate(port); err != nil {
+				log.Printf("[BPF] failed to add port %d to port map\n", port)
+			} else {
+				log.Printf("[BPF] added listening port %d (%s)\n", port, app.Name)
+			}
 
-      newPorts = append(newPorts, port)
-    }
+			newPorts = append(newPorts, port)
+		}
 	}
 
-  deletedPorts := GetDeletedPorts(oldPorts, newPorts)
-  for _, port := range deletedPorts {
-    if err := p.portMap.Delete(port); err != nil {
-      log.Printf("[BPF] failed to delete port %d from port map\n", port)
-    }
-  }
+	deletedPorts := GetDeletedPorts(oldPorts, newPorts)
+	for _, port := range deletedPorts {
+		if err := p.portMap.Delete(port); err != nil {
+			log.Printf("[BPF] failed to delete port %d from port map\n", port)
+		}
+	}
 
 	return nil
 }
@@ -79,20 +79,20 @@ func (p *Proxy) ReloadConfig() error {
 // startListener spawns a listener and waits for connections
 func (p *Proxy) startListener(ctx context.Context) {
 	srcAddr := fmt.Sprintf(":%v", p.Port)
-  addr, err := net.ResolveTCPAddr("tcp", srcAddr)
-  if err != nil {
-    log.Fatal(err)
-  }
+	addr, err := net.ResolveTCPAddr("tcp", srcAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	ln, err := net.ListenTCP("tcp", addr)
 	if err != nil {
 		log.Fatal(err)
 	}
-  p.ln = ln
-  
-  if err := EnableSocketSteering(ln, p.sockMap); err != nil {
-    log.Fatal(err)
-  }
+	p.ln = ln
+
+	if err := EnableSocketSteering(ln, p.sockMap); err != nil {
+		log.Fatal(err)
+	}
 
 	log.Printf("new listener on port %d\n", p.Port)
 
@@ -109,21 +109,21 @@ func (p *Proxy) startListener(ctx context.Context) {
 			return
 		}
 
-    dstPort := getPortFromAddr(conn.LocalAddr().String())
-    appName, ok := p.appPortMap[dstPort]
-    if !ok {
-      log.Printf("we are not currently accepting connection to port %d\n", dstPort)
-      continue
-    } 
+		dstPort := getPortFromAddr(conn.LocalAddr().String())
+		appName, ok := p.appPortMap[dstPort]
+		if !ok {
+			log.Printf("we are not currently accepting connection to port %d\n", dstPort)
+			continue
+		}
 
-    pool, ok := p.appTargetPool[appName]
-    if !ok {
-      log.Printf("port %d does not have valid target pool ", dstPort)
-      delete(p.appPortMap, dstPort)
-      continue
-    }
+		pool, ok := p.appTargetPool[appName]
+		if !ok {
+			log.Printf("port %d does not have valid target pool ", dstPort)
+			delete(p.appPortMap, dstPort)
+			continue
+		}
 
-    go handleConnection(conn, pool)
+		go handleConnection(conn, pool)
 	}
 }
 
@@ -142,23 +142,22 @@ func (p *Proxy) watchConfigChanges(ctx context.Context) {
 	}
 }
 
-
 // Start the proxy server
 func (p *Proxy) Start(ctx context.Context) error {
-  // Load BPF Maps
-  if err := p.sockMap.Load(); err != nil {
-    log.Fatal(err)
-  }
+	// Load BPF Maps
+	if err := p.sockMap.Load(); err != nil {
+		log.Fatal(err)
+	}
 
-  if err := p.portMap.Load(); err != nil {
-    log.Fatal(err)
-  }
+	if err := p.portMap.Load(); err != nil {
+		log.Fatal(err)
+	}
 
-  err := p.ReloadConfig()
-  if err != nil {
-    return err
-  }
-	// create a pool and start listening 
+	err := p.ReloadConfig()
+	if err != nil {
+		return err
+	}
+	// create a pool and start listening
 	go p.startListener(ctx)
 	go p.watchConfigChanges(ctx)
 
@@ -168,14 +167,14 @@ func (p *Proxy) Start(ctx context.Context) error {
 
 // Stop closes all listeners
 func (p *Proxy) Stop() error {
-  CleanupPortMap(p.portMap, Keys(p.appPortMap))
+	CleanupPortMap(p.portMap, Keys(p.appPortMap))
 
-  log.Println("[CLOSING] socket/port maps")
-  p.sockMap.Close()
-  p.portMap.Close()
+	log.Println("[CLOSING] socket/port maps")
+	p.sockMap.Close()
+	p.portMap.Close()
 
-  log.Println("[CLOSING] nsnet link")
-  DisableNsNetLink()
+	log.Println("[CLOSING] nsnet link")
+	DisableNsNetLink()
 
 	log.Printf("[CLOSING]listener on port %d\n", getPortFromAddr(p.ln.Addr().String()))
 	return p.ln.Close()

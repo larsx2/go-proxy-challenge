@@ -1,16 +1,16 @@
 package proxy
 
 import (
-	"strings"
-	"strconv"
-	"sync"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"strconv"
+	"strings"
+	"sync"
+
 	"github.com/fly-hiring/platform-challenge/internal/target"
 )
-
 
 // getPortFromAddr returns the addr portion of the port as int
 func getPortFromAddr(s string) int {
@@ -73,4 +73,3 @@ func handleConnection(src net.Conn, pool *target.Pool) {
 	go tcpPipe(src, dst, &wg)
 	wg.Wait()
 }
-

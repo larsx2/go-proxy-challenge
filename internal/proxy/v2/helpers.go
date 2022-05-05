@@ -1,9 +1,9 @@
 package v2
 
 import (
-  "log"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -14,60 +14,60 @@ import (
 )
 
 func Keys(m map[int]string) []int {
-  keys := make([]int, len(m))
-  i := 0
-  for v := range m {
-    keys[i] = v
-    i++
-  }
-  return keys
+	keys := make([]int, len(m))
+	i := 0
+	for v := range m {
+		keys[i] = v
+		i++
+	}
+	return keys
 }
 
 func GetConfigPorts(cfg config.Config) []int {
-  ports := make([]int, 0)
-  for _, app := range cfg.Apps {
-    for _, port := range app.Ports {
-      ports = append(ports, port)
-    }
-  }
-  return ports
+	ports := make([]int, 0)
+	for _, app := range cfg.Apps {
+		for _, port := range app.Ports {
+			ports = append(ports, port)
+		}
+	}
+	return ports
 }
 
 func GetDeletedPorts(oldPorts, newPorts []int) []int {
-  newPortSet := make(map[int]bool)
-  for _, v := range newPorts {
-    newPortSet[v] = true
-  }
+	newPortSet := make(map[int]bool)
+	for _, v := range newPorts {
+		newPortSet[v] = true
+	}
 
-  // Check if any element from the old set is missing
-  // in the new set
-  deletedPorts := make([]int, 0)
-  for _, item := range oldPorts {
-    if _, ok := newPortSet[item]; !ok {
-      deletedPorts = append(deletedPorts, item)
-    }
-  }
+	// Check if any element from the old set is missing
+	// in the new set
+	deletedPorts := make([]int, 0)
+	for _, item := range oldPorts {
+		if _, ok := newPortSet[item]; !ok {
+			deletedPorts = append(deletedPorts, item)
+		}
+	}
 
-  return deletedPorts
+	return deletedPorts
 }
 
 func getFd(ln *net.TCPListener) (int, error) {
-  rawConn, err := ln.SyscallConn()
-  if err != nil {
-    return 0, err
-  }
+	rawConn, err := ln.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
 
-  fdC := make(chan int, 1)
-  getFd := func(fd uintptr) {
-    fdC <- int(fd)
-  }
+	fdC := make(chan int, 1)
+	getFd := func(fd uintptr) {
+		fdC <- int(fd)
+	}
 
-  if err := rawConn.Control(getFd); err != nil {
-    return 0, err
-  }
-  fd := <-fdC
+	if err := rawConn.Control(getFd); err != nil {
+		return 0, err
+	}
+	fd := <-fdC
 
-  return fd, nil
+	return fd, nil
 }
 
 // getPortFromAddr returns the addr portion of the port as int
