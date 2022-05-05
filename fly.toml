@@ -1,0 +1,26 @@
+# fly.toml file generated for fly-challenge-eduardo on 2022-05-05T05:00:05-07:00
+
+app = "fly-challenge-eduardo"
+
+kill_signal = "SIGINT"
+kill_timeout = 5
+processes = []
+
+[env]
+  ENV = "development"
+
+[experimental]
+  allowed_public_ports = []
+  auto_rollback = true
+
+[mounts]
+  destination = "/root"
+  source = "data"
+
+[[services]]
+  internal_port = 2222
+  protocol = "tcp"
+  script_checks = []
+
+  [[services.ports]]
+    port = 2222
