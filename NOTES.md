@@ -2,16 +2,14 @@
 
 # Setup: Fly
 
-As a way to get more familiar with the Fly platform, I used the dev box recommended in `BPF.md`. 
+As a way to get more familiar with the Fly platform, I used the dev volume recommended in `BPF.md`.
 
-Most of the testing was performed using `tmux` and opening multiples panes inside the vm session as can be seen in a video below.
+1. My development process included connecting via `ssh -A` enabling key forwarding to facilitate downloading the private repository from GitHub.
+2. Install some packages to make my development life easier eg. `apt update && apt install vim tmux iproute2 ncat -y`
+3. Pull the GitHub private repository `git pull git:// ... `
+4. Open a tmux session to work with multiple panes `tmux new -s fly-challenge`
 
-You can run `bash fly-setup.sh` to spin up the dev vm and afterwards I did the following commands:
-- `apt update && apt install vim tmux iproute2 ncat -y`
-
-Login using `ssh` or just `fly ssh console`, open a new tmux session `tmux new -s fly` and open a pane for running the proxy and another one for doing the `ncat` connections to it.
-
-For the code I normally use something like `ssh -A` with key forwarding so I can pull directly from my private `github` repository.
+There is a small `bash` script that deals with the setup of the fly volumne. in `fly-setup.sh`.
 
 # Part 1: TCP Proxy
 
@@ -24,58 +22,74 @@ For the code I normally use something like `ssh -A` with key forwarding so I can
 
 ### Summary
 
+A simple tcp proxy that reads a `config.json` and creates one `net.Listener` per _port_ associated with an _application_. 
 
-The general approach for this part of the exercise was to build a service that creates one listener for every port associated with an application and uses a round-robin strategy per listenter to ensure load balancing for all incoming port connections.
+Each app has a set of _targets_ that are used as a source for a synchronized round-robin pool package in `internal/target/pool.go` that is initialized when we create the port listener. This allows each port listener to share the target pool associated with the application.
 
-The code for this proxy lives in `internal/proxy` and the round-robin target pool is found in `internal/target` .
+```go
+for _, app := range p.cfg.Apps {
+    // Make a new synchronized target pool for this app that will be shared by all it's port listeners.
+    pool := target.NewPool(app.Targets...)
 
-Please bear in mind, this `v1` proxy was the first attempt and does not support hot config reloading. However, the `v2` that is explained in the second part of this document has a working implementation of it, a “cleaner" code base and the `bpf` implementation for socket steering.
+    for _, port := range app.Ports {
+        // Create a new net.TCPListener and inject the target pool associated with the app
+        go p.startAppListener(ctx, app.Name, port, pool)
+    }
+}
+```
 
-NOTE: The `v2` code base actually does all `v1` was supposed to and more (with one listener :D).
+Every time we receive a connection from a client, we try to connect to a target by doing multiple attempts with a `net.Dial` until we find a healthy one. The number of attempts is set to the total number of targets associated with the app configuration. 
+
+The code for this version of proxy lives in `internal/proxy` and the round-robin target pool is found in `internal/target`.
+
+NOTE: Please bear in mind, this `v1` proxy was the first attempt and does not support hot config reloading. However, the `v2` that is explained in the second part of this document has a working implementation of it, a “cleaner" code base and the `bpf` implementation for socket steering.
 
 ### On Hot Config Reloading
 
+A simple way to implement hot config reloading is storing a listener _registry_ with references to the `net.TCPListener` for every port as well as additional metadata. 
 
-This is implemented in the `internal/proxy/v2` codebase that uses BPF socket steering and can be run using `cmd/proxyv2/main.go`. Please refer to the second part of this document to see the integral service with hot config reloading and all the jazz.
+Once we detect a config reload via the channel from `pkg/config` we update the registry by either adding an entry or invalidating an existing one so it cannot receive new connections while not breaking the ones that are already in process. Once a port listener is removed from the config and we have invalidated it via a property or flag, we can refuse new connections from clients attempting to connect to that port and schedule the closing of that listener after a reasonable amount of time or after we ensure that there are no longer any existing connections being served by that port.
 
-The `v2` supports adding, removing ports to existing apps and even creating new apps with new ports. The code does not support conflicting ports.
+> Please refer to Part 2 for an actual implementation of hot config reloads with live updates to eBPF maps.
 
-For example, you can add this to the existing config and expect it to work
+The `internal/proxy/v2` code supports adding, removing ports to existing apps and even creating new apps with new ports. 
 
-```other
-# Add a new app with new ports and targets
-...
+For example, adding a new app entry with new ports and targets to the existing config should work just fine.
+
+```json
 {
   "Name": "foobar",
-  "Ports": [9000],
+  "Ports": [
+    9000
+  ],
   "Targets": [
     "tcp-echo.fly.dev:5001",
     "tcp-echo.fly.dev:5002"
   ]
 }
-...
+```
 
-$ go run cmd/proxyv2/main.go
-...
+```bash
+$ go run cmd/proxyv2/main.go &
 
 $ nc localhost 9000
 ```
 
-
 ### Breaking Scenarios
 
 - Some editors (i.e. Vim) cause different sequence of `fsnotify` events that might render the watcher useless. That's the reason I used mostly `nano` for testing hot config reloading
-- It was a big pain to get the socket fd from a listener, at the end of the day `net.SyscallConn` saved the day with the `RawConn.Control` .
-- The hot config reloading does not work in `v1` since all the effort went to `v2`
+- The hot config reloading is not implemented in `v1` but one using BPF maps reloads is in `v2`
+- The server does not handle configs with the same ports used by multiple applications
+- It was a big pain to get the socket fd from a listener, at the end of the day `net.SyscallConn` saved the day with the `RawConn.Control`
+- The connection to the target is not actively closed by the proxy
 
 ### Improvements
 
-- Organize the code better I guess, I was completly focused on the BPF stuff since it got me super excited
-- Stress testing and unit tests
-- Identify potential bottlenecks that might impact throughput or leaks on memory
-- An internal connection for live stats on everything around the service from connections, transferred bytes and failures
-- Support more sockets instead of just one in `proxy_socket`
-- Load the BPF program from the server instead of depending on `bpftool` for the load
+- Clean and organize the code better, it was done in a rush
+- Identify potential bottlenecks that might impact throughput and general performance (io/mem) through profiling and fuzzying
+- Metrics and observability on # of connections, errors, bytes transferred, etc
+- [BPF] Support multiple sockets instead of just one in `proxy_socket`
+- [BPF] Load the BPF program from `cilium/ebpf` and remove the need for `bpftool`
 
 # Part 2: BPF Steering
 
@@ -84,26 +98,34 @@ $ nc localhost 9000
 > - what you did to add BPF steering
 > - how you'd update the BPF maps when configuration changes
 
-### How does BPF steering works?
+## How did you add BPF steering to the proxy?
 
-My goal with this part of the challenge was building a TCP Proxy that used Golang constructs as much as possible based on Jakub Sitnicki’s presentation. Most of the code is using Cilium `ebpf` library with the sole exception of the program loading which is using `bpftool.`
+The first thing I did was follow step by step the slides and code from the ebpf summit 2020 presentation by Jakub Sitnicki. Then ported most of the code from C to Cilium `ebpf` go library with the sole exception of the program loading which still uses `bpftool`. Did not devote time for `bpf2go`.
 
-The C program is basically a ripoff from Jakub’s original, only replacing the `echo` references to `proxy` .
+The C program is basically a ripoff from Jakub’s original, only replacing the `echo` references to `proxy`. So this means the BPF maps and BPF program is virtually the same.
 
-The artifacts are still being pinned under `/sys/fs/bpf` as followed:
+All the BPF artifacts (program, maps and link) are being pinned under `/sys/fs/bpf` as followed:
 
-- `/sys/fs/bpf/proxy_dispatch_prog` for the BPF program
-- `/sys/fs/bpf/proxy_ports` for the BPF Port Map
-- `/sys/fs/bpf/proxy_socket` for the BPF Socket Map
-- `/sys/fs/bpf/proxy_dispatch_link` for the `nsnet` link attachment
+- BPF Program `/sys/fs/bpf/proxy_dispatch_prog`
+- Network Namespace Link `/sys/fs/bpf/proxy_dispatch_link`
+- BPF Port Map `/sys/fs/bpf/proxy_ports`
+- BPF Socket Map `/sys/fs/bpf/proxy_socket`
 
-The proxy server cli is stored under the `cmd/proxyv2/main.go` file while the source code can be found in `internal/proxy/v2`. It reuses the Target Pool from `v1` and the Config package.
+The general approach is:
+
+1. Compile the BPF program
+2. Load and pinn the program and maps through `bpftool`
+3. Run the `cmd/proxyv2/main.go` service
+4. Verify the BPF port map is updated with the proxy configurations and the socket fd associated with the BPF socket map
+5. Test the services
+
+The proxy server cli is stored under the `cmd/proxyv2/main.go` file while the source code can be found in `internal/proxy/v2`. It reuses the Target Pool from `internal/target` and the `pkg/config` package.
 
 ## How to run it?
 
 1. ### **First, let’s build the C program and load it to the Kernel.**
 
-This can be done by just executing the following.
+Assuming we have all the dependencies, this can be done by just running `make`. This performs the compilation, prog/maps load, pinning and cleaning of the binary.
 
 ```bash
 $ make
@@ -124,10 +146,9 @@ bpftool prog show pinned /sys/fs/bpf/proxy_dispatch_prog
 rm tools/proxy_dispatch.o
 ```
 
-
 There is nothing pretty on this part. It compiles a `proxy_dispatch.o` ELF which is then loaded to the Kernel using `bpftool`.
 
-You can now see that the program and the BPF maps are pinned in `/sys/fs/bpf`
+You can now see that the program and the BPF maps are pinned in `/sys/fs/bpf`.
 
 ```bash
 $ ls /sys/fs/bpf -1
@@ -135,7 +156,6 @@ proxy_dispatch_prog
 proxy_ports
 proxy_socket
 ```
-
 
 Additionally, you can see here that the BPF maps are completely empty.
 
@@ -153,9 +173,7 @@ key: 00 00 00 00  value: <no entry>
 Found 0 elements
 ```
 
-
 2. ### **Run the proxy server**
-
 
 The TCP Proxy uses the `cilium/ebpf` library to load the pinned program and maps for its usage as well as cleaning things up when the server is shutdown.
 
@@ -179,7 +197,8 @@ $ /usr/local/go/bin/go run cmd/proxyv2/main.go
 ```
 
 
-Now this is the interesting part, the proxy server updated the BPF maps with the ports configured in the `config.json`. Let's take a look at the contents of the `proxy_ports` and `proxy_socket` maps after starting the server.
+Now this is the interesting part, the proxy server updated the BPF maps with the ports configured in the `config.json`. 
+Let's take a look at the contents of the `proxy_ports` and `proxy_socket` maps after starting the server.
 
 ```bash
 $  bpftool prog show
@@ -209,7 +228,6 @@ Found 1 element
 
 
 As we can see, the process metadata and the 12 ports defined in the configuration file are now assigned on their respective maps.
-
 If we take a look at the `/sys/fs/bpf` file system we can see that now there is a `proxy_dispatch_link` that was the result of the `nsnet` attachment.
 
 ```bash
@@ -224,7 +242,7 @@ proxy_socket
 3. ### **Testing the service**
 
 
-The most interesting app is the `six-thousand` one since it has a bad target that needs to be handled to avoid a bad experience for our clients.
+The most interesting app is `six-thousand` since it has a bad target that needs to be handled and will allow us to test the target load balancing and connection resilience for a better user experience.
 
 Let's go for that one.
 
@@ -316,7 +334,7 @@ For this test we are going to do the following:
 3. Establish a connection to port `6001` and leavig open
 4. Edit the `config.json` again and remove port `6001`
 5. Verify the connection of step 3 is still active
-6. Attempt to connecto to port `6001` and expect a connection refused
+6. Attempt to connect to port `6001` and expect to be refused
 
 You know what, let’s make a 2-min video of this instead → [https://www.dropbox.com/s/r5xc83ri54ipffk/testing-proxy.mov?dl=0](https://www.dropbox.com/s/r5xc83ri54ipffk/testing-proxy.mov?dl=0)
 
@@ -325,9 +343,9 @@ Bear in mind that you can add more apps with ports and their targets.
 5. ### Cleaning things up
 
 
-To close the proxy server do a `CTRL-C` and you will see a message like the one below. The service automatically cleans the port entries in `proxy_ports` and the socket identifier in `proxy_socket` as well as removing the `netns` link.
+To close the proxy server do `CTRL-C` and you will see a message like the one below. The service automatically cleans the port entries in `proxy_ports` and the socket identifier in `proxy_socket` as well as removing the `netns` link.
 
-This allows us to start and stop the server without having to worry about cleaning things up manually.
+This allows us to start and stop the server as much as we want.
 
 ```bash
 2022/05/05 10:48:45 [RELOAD] config...
@@ -458,14 +476,16 @@ func (s *PortMap) EnsureUpdate(port int) error {
   return s.bpfMap.Update(uint16(port), uint8(0), ebpf.UpdateAny)
 }
 
-func (p *PortMap) Lookup(port int) error {
+func (s *PortMap) Lookup(port int) error {
   var value string
-  return p.bpfMap.Lookup(uint16(port), &value)
+  return s.bpfMap.Lookup(uint16(port), &value)
 }
 
-func (p *PortMap) Delete(port int) error {
-  return p.bpfMap.Delete(uint16(port))
+func (s *PortMap) Delete(port int) error {
+  return s.bpfMap.Delete(uint16(port))
 }
 ```
 
-This is pretty much it. Thank you very much for your patience. It was fun!
+This is pretty much it. 
+
+Thank you very much for your patience. It was fun!
