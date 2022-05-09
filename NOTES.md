@@ -48,7 +48,7 @@ NOTE: Please bear in mind, this `v1` proxy was the first attempt and does not su
 
 A simple way to implement hot config reloading is storing a listener _registry_ with references to the `net.TCPListener` for every port as well as additional metadata. 
 
-Once we detect a config reload via the channel from `pkg/config` we update the registry by either adding an entry or invalidating an existing one so it cannot receive new connections while not breaking the ones that are already in process. Once a port listener is removed from the config and we have invalidated it via a property or flag, we can refuse new connections from clients attempting to connect to that port and schedule the closing of that listener after a reasonable amount of time or after we ensure that there are no longer any existing connections being served by that port.
+Once we detect a config reload via the channel from `pkg/config` we update the registry by either adding an entry or invalidating an existing one so it cannot receive new connections while not breaking the ones that are already in process. Once a port listener is removed from the config and we have invalidated it via a property or flag, we can refuse new clients attempting to connect to that port and schedule to close that listener after a reasonable amount of time or after we ensure that there are no active connections being served.
 
 > Please refer to Part 2 for an actual implementation of hot config reloads with live updates to eBPF maps.
 
